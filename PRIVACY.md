@@ -4,7 +4,7 @@
 
 ## English
 
-Rattil (رتّل) is a Quran Khatma app, made by Hussien Balbaa (Egypt). It is built to know nothing
+Rattil (رتّل) is a Quran Khatma app, made by Retrofit Labs (Egypt). It is built to know nothing
 about you.
 
 - **No accounts, no ads, no analytics, no tracking.** Rattil has no server of its own and
@@ -36,7 +36,7 @@ Questions: write to h.balbaa3.dev@gmail.com, or open an issue at
 
 ## العربية
 
-رتّل تطبيق لختم القرآن الكريم، من صنع حسين بلبع (مصر)، صُمّم كي لا يعرف عنك شيئًا.
+رتّل تطبيق لختم القرآن الكريم، من صنع ⁨Retrofit Labs⁩ (مصر)، صُمّم كي لا يعرف عنك شيئًا.
 
 - **لا حسابات ولا إعلانات ولا تحليلات ولا تتبّع.** ليس لرتّل خادم خاص به، ولا يُرسل أي شيء عنك أو عن قراءتك إلى أي جهة.
 - **ما يبقى على هاتفك:** خطة ختمتك وتقدّمك فيها، والختمات التامّة، وإعداداتك (المظهر واللغة ومدينة مواقيت الصلاة والتذكير). تُحفظ في مساحة التطبيق الخاصة على هاتفك فقط.
