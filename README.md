@@ -7,6 +7,7 @@ launch: the Madinah Mushaf (Hafs 'an 'Asim) as 604 page fonts plus the line layo
 |---|---|
 | `mushaf-vN.zip` | `fonts/pNNN.ttf` (one QPC V2 font per page), `fonts/bsml.ttf` (basmala), `pages/NNN.json` (lines of each page), `manifest.json` |
 | `mushaf-vN.json` | size, SHA-256 and file count of the zip; the app checks the download against it |
+| `mushaf-vN.files.json` | every file's path, size, SHA-256 and place in the zip; the app updates from it |
 | `quran-index.json` | surahs, juz' starts and the first surah of each page |
 
 ## Sources
@@ -23,8 +24,30 @@ launch: the Madinah Mushaf (Hafs 'an 'Asim) as 604 page fonts plus the line layo
 page (8 on the two opening pages), all 30 juz' starting on their printed pages, and every glyph a
 page uses present in that page's font. The zip is reproducible: the same data gives the same bytes.
 
+## Updates
+
+The first install downloads the whole zip. Later releases change only some files, so the app
+fetches `mushaf-vN.files.json` (its SHA-256 is pinned in the app build, like the zip's), compares
+every file with the one it has, and reads only the changed ones out of the new zip by byte range,
+checking each against its hash. Nothing is used until the whole new set is verified, and the old
+data keeps working until then.
+
+- A saved font carries the time of the save in its header, so a rebuilt font is never byte-identical
+  to the published one. `build_mushaf.py --previous-zip` therefore keeps the previous release's exact
+  bytes for every font that did not change (same source file, recorded as `src` in the manifest; or
+  the same tables apart from the two header fields every save rewrites). `tools/sources-v1.json`
+  holds the source hashes of v1, made before the manifest recorded them.
+- The workflow compares each new release with the one before and stops if more than 300 files would
+  change (a mass change makes every reader download the Mushaf again). To allow one on purpose, put
+  the version number in a file `MASS_CHANGE_OK`.
+- Every push rebuilds the published version and checks it comes out file for file as published.
+- GitHub answers bursts of requests with 429 and `Retry-After`: ranges are batched (gaps up to 512 KB,
+  at most 16 MB a request), so the whole Mushaf is about eight requests.
+- `python tools/test_tools.py` runs the tools' tests.
+
 ## Publishing
 
 `VERSION` holds the data version. Pushing to `main` builds and publishes release `mushaf-v<VERSION>`
-if it doesn't exist yet. A published version is never replaced; bump `VERSION` (and the app's
-`rattil.mushafData`) to ship new data.
+if it doesn't exist yet. A published version is never replaced; bump `VERSION` to ship new data. The
+run's summary lists the three pins (`rattil.mushafData`, `rattil.mushafSha256`,
+`rattil.mushafFilesSha256`) to put in the app's `gradle.properties`.

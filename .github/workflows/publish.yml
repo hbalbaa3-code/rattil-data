@@ -1,8 +1,15 @@
 name: Publish Mushaf data
 
-# Builds mushaf-vN.zip from the pinned dataset and publishes it as release mushaf-vN,
-# where N is in the VERSION file. An existing release is never replaced: to change the data,
-# bump VERSION (and MUSHAF_DATA_VERSION in the app).
+# Builds the Mushaf data and publishes it as release mushaf-vN, where N is in the VERSION file:
+#   mushaf-vN.zip         everything, for a first install
+#   mushaf-vN.json        the zip's size and SHA-256
+#   mushaf-vN.files.json  every file's path, size, SHA-256 and place in the zip (updates fetch
+#                         only the files that changed, as byte ranges of the zip)
+#   quran-index.json      bundled in the app
+# An existing release is never replaced: to change the data, bump VERSION (and the app's pins).
+#
+# Every push also rebuilds the published version from the pinned dataset and checks that each of
+# its files comes out byte for byte as published, so the pipeline cannot drift unseen.
 on:
   push:
     branches: [main]
@@ -11,46 +18,123 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tools and their tests
+        run: |
+          python -m pip install --quiet fonttools brotli
+          python tools/test_tools.py
+
       - name: Check release
         id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           V=$(tr -d '[:space:]' < VERSION)
           echo "version=$V" >> "$GITHUB_OUTPUT"
           if gh release view "mushaf-v$V" > /dev/null 2>&1; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Mushaf data::mushaf-v$V already published"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            # Already published: rebuild it against itself and compare.
+            echo "previous=$V" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Mushaf data::mushaf-v$V already published; rebuilding it to check the pipeline"
           else
-            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            # A new version builds on the newest one published below it.
+            P=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+              | sed -n 's/^mushaf-v\([0-9][0-9]*\)$/\1/p' | awk -v v="$V" '$1 < v' | sort -n | tail -1)
+            echo "previous=$P" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-python@v5
-        if: steps.check.outputs.build == 'true'
-        with:
-          python-version: "3.12"
+      - name: Previous release
+        run: |
+          P="${{ steps.check.outputs.previous }}"
+          mkdir -p prev
+          [ -n "$P" ] || { echo "No earlier release: every font is built fresh."; exit 0; }
+          gh release download "mushaf-v$P" --pattern "mushaf-v$P.zip" --dir prev
+          # Which fonts did not change at their source: the release's own manifest says so, or,
+          # for v1 (made before the manifest existed), the file made from the pinned dataset.
+          if gh release download "mushaf-v$P" --pattern "mushaf-v$P.files.json" --dir prev 2> /dev/null; then
+            python tools/files_manifest.py sources "prev/mushaf-v$P.files.json" > prev/sources.json
+          elif [ "$P" = 1 ]; then
+            cp tools/sources-v1.json prev/sources.json
+          else
+            echo '{"fonts":{}}' > prev/sources.json
+          fi
 
       - name: Build
-        if: steps.check.outputs.build == 'true'
-        run: |
-          python -m pip install --quiet fonttools brotli
-          bash tools/fetch-dataset.sh dataset
-          python tools/build_mushaf.py --src dataset --out dist --version ${{ steps.check.outputs.version }}
-          cat dist/mushaf-v*.json
-
-      - name: Publish
-        if: steps.check.outputs.build == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           V=${{ steps.check.outputs.version }}
-          gh release create "mushaf-v$V" dist/mushaf-v$V.zip dist/mushaf-v$V.json dist/quran-index.json \
+          P="${{ steps.check.outputs.previous }}"
+          bash tools/fetch-dataset.sh dataset
+          args=(--src dataset --out dist --version "$V")
+          if [ -n "$P" ]; then
+            args+=(--previous-zip "prev/mushaf-v$P.zip" --previous-sources prev/sources.json)
+          fi
+          python tools/build_mushaf.py "${args[@]}"
+          cat dist/mushaf-v$V.json
+
+      - name: Compare with the previous release
+        shell: bash
+        run: |
+          V=${{ steps.check.outputs.version }}
+          P="${{ steps.check.outputs.previous }}"
+          [ -n "$P" ] || exit 0
+          if [ "${{ steps.check.outputs.publish }}" = true ]; then
+            # What this release changes. A change to most of the fonts would make every reader
+            # download the Mushaf again, so it stops here unless MASS_CHANGE_OK names this version.
+            LIMIT=300
+            if [ -f MASS_CHANGE_OK ] && [ "$(tr -d '[:space:]' < MASS_CHANGE_OK)" = "$V" ]; then LIMIT=100000; fi
+            python tools/files_manifest.py compare "prev/mushaf-v$P.zip" "dist/mushaf-v$V.zip" --list --max-changed $LIMIT | tee changes.txt
+            { echo "### Mushaf data v$V against v$P"; echo '```'; cat changes.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            # The same version rebuilt must come out identical, file for file.
+            python tools/files_manifest.py compare "prev/mushaf-v$P.zip" "dist/mushaf-v$V.zip" --list
+          fi
+
+      - name: Publish
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          V=${{ steps.check.outputs.version }}
+          gh release create "mushaf-v$V" \
+            dist/mushaf-v$V.zip dist/mushaf-v$V.json dist/mushaf-v$V.files.json dist/quran-index.json \
             --title "Mushaf data v$V" \
-            --notes "Madinah Mushaf, QPC V2 fonts (King Fahd Glorious Quran Printing Complex), Quran.com v2 page layout. Downloaded by the Rattil app."
+            --notes "Madinah Mushaf, QPC V2 fonts (King Fahd Glorious Quran Printing Complex), Quran.com v2 page layout. Downloaded by the Rattil app: the zip on first use, later only the files that changed (mushaf-v$V.files.json)."
+
+      - name: Check what was published
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          V=${{ steps.check.outputs.version }}
+          mkdir -p pub
+          gh release download "mushaf-v$V" --dir pub
+          for f in mushaf-v$V.zip mushaf-v$V.json mushaf-v$V.files.json quran-index.json; do
+            cmp "pub/$f" "dist/$f"
+          done
+          # Every file read back from the published zip by byte range, as the app will.
+          python tools/files_manifest.py verify --all \
+            --zip-url "https://github.com/${{ github.repository }}/releases/download/mushaf-v$V/mushaf-v$V.zip" \
+            --manifest "pub/mushaf-v$V.files.json"
+          ZIP=$(sha256sum "pub/mushaf-v$V.zip" | cut -d' ' -f1)
+          FILES=$(sha256sum "pub/mushaf-v$V.files.json" | cut -d' ' -f1)
+          echo "::notice title=Pins for the app::rattil.mushafData=$V  rattil.mushafSha256=$ZIP  rattil.mushafFilesSha256=$FILES"
+          {
+            echo "### Pins for Rattil's gradle.properties"
+            echo '```'
+            echo "rattil.mushafData=$V"
+            echo "rattil.mushafSha256=$ZIP"
+            echo "rattil.mushafFilesSha256=$FILES"
+            echo '```'
+            echo "Then replace app/src/main/assets/quran-index.json with the release's."
+          } >> "$GITHUB_STEP_SUMMARY"

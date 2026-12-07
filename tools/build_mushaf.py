@@ -5,9 +5,15 @@
   python tools/build_mushaf.py --src dataset --out dist --version 1
 
 writes
-  dist/mushaf-v1.zip     fonts/pNNN.ttf, fonts/bsml.ttf, pages/NNN.json, manifest.json
-  dist/mushaf-v1.json    {version, size, sha256, unpacked, files}: what the app checks
-  dist/quran-index.json  surahs, juz' starts, first surah of each page (bundled in the app)
+  dist/mushaf-v1.zip         fonts/pNNN.ttf, fonts/bsml.ttf, pages/NNN.json, manifest.json
+  dist/mushaf-v1.json        {version, size, sha256, unpacked, files}: what the app checks
+  dist/mushaf-v1.files.json  every file's path, size, SHA-256 and place in the zip (the app's updates)
+  dist/quran-index.json      surahs, juz' starts, first surah of each page (bundled in the app)
+
+With --previous-zip (the last published release), a font that is the same as the one in it keeps
+that release's exact bytes. Saving a font stamps its header with the time of the save, so a
+rebuilt font is never byte-identical to the published one; without this every release would look
+changed in every font, and the app would fetch the whole Mushaf again for each one.
 
 The page fonts are converted from WOFF2 to TTF without changing them. Every run validates the
 dataset first (604 pages, 6,236 verses, 15 lines a page except 1-2, the 30 juz' on their printed
@@ -20,6 +26,8 @@ import json
 import sys
 import zipfile
 from pathlib import Path
+
+from files_manifest import build as build_files_manifest
 
 PAGES = 604
 VERSES = 6236
@@ -156,6 +164,45 @@ def to_ttf(src_font: Path, strip_hinting: bool):
     return out.getvalue(), font.getBestCmap()
 
 
+# The two fields of a font's 'head' table that every save rewrites: checkSumAdjustment (it covers
+# the whole file) and modified (the time of the save).
+HEAD_VOLATILE = ((8, 12), (28, 36))
+
+
+def font_identity(data: bytes):
+    """A font's tables as raw bytes, with the two header fields that change on every save zeroed."""
+    import io
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(io.BytesIO(data), lazy=True)
+    tables = {}
+    for tag in font.reader.keys():
+        raw = bytes(font.reader[tag])
+        if tag == "head":
+            raw = bytearray(raw)
+            for a, b in HEAD_VOLATILE:
+                raw[a:b] = bytes(b - a)
+            raw = bytes(raw)
+        tables[tag] = raw
+    return tables
+
+
+def carry_forward(old, new: bytes, src=None, old_src=None):
+    """(bytes, reused): the published font's exact bytes when [new] is the same font, else [new].
+    Same font: made from the same source file ([src] equals [old_src]), or, failing that, the same
+    tables apart from the header fields every save rewrites."""
+    if old is None:
+        return new, False
+    if (src is not None and src == old_src) or old == new or font_identity(old) == font_identity(new):
+        return old, True
+    return new, False
+
+
+def source_hash(path: Path, strip_hinting: bool) -> str:
+    """What a font was made from: its source file, and whether the hints were stripped."""
+    return hashlib.sha256(path.read_bytes() + (b"|stripped" if strip_hinting else b"")).hexdigest()
+
+
 def check_glyphs(n, page, cmap):
     for line in page["lines"]:
         glyphs = "".join(line["g"]) if line["t"] == "x" else ""
@@ -174,23 +221,39 @@ def add(zf: zipfile.ZipFile, name: str, data: bytes):
     zf.writestr(info, data, compresslevel=9)
 
 
-def build_zip(src: Path, pages, version: int, out: Path, strip_hinting: bool):
+def build_zip(src: Path, pages, version: int, out: Path, strip_hinting: bool, previous: Path = None,
+              previous_sources: dict = None):
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"mushaf-v{version}.zip"
     qpc = src / "fonts" / "QPC2"
     unpacked = 0
     files = 0
+    reused = 0
+    sources = {}
+    previous_sources = previous_sources or {}
+    old_fonts = {}
+    if previous is not None:
+        with zipfile.ZipFile(previous) as pz:
+            old_fonts = {n: pz.read(n) for n in pz.namelist() if n.startswith("fonts/")}
     with zipfile.ZipFile(path, "w") as zf:
         for n, lines in enumerate(pages, start=1):
             page = compact_page(lines)
             data, cmap = to_ttf(qpc / f"p{n:03d}.woff2", strip_hinting)
             check_glyphs(n, page, cmap)
+            name = f"fonts/p{n:03d}.ttf"
+            sources[name] = source_hash(qpc / f"p{n:03d}.woff2", strip_hinting)
+            data, same = carry_forward(old_fonts.get(name), data, sources[name], previous_sources.get(name))
+            reused += same
             text = json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             add(zf, f"fonts/p{n:03d}.ttf", data)
             add(zf, f"pages/{n:03d}.json", text)
             unpacked += len(data) + len(text)
             files += 2
         data, _ = to_ttf(qpc / "QPC2BSML.ttf", strip_hinting)
+        sources["fonts/bsml.ttf"] = source_hash(qpc / "QPC2BSML.ttf", strip_hinting)
+        data, same = carry_forward(old_fonts.get("fonts/bsml.ttf"), data, sources["fonts/bsml.ttf"],
+                                   previous_sources.get("fonts/bsml.ttf"))
+        reused += same
         add(zf, "fonts/bsml.ttf", data)
         unpacked += len(data)
         files += 1
@@ -208,6 +271,9 @@ def build_zip(src: Path, pages, version: int, out: Path, strip_hinting: bool):
     }
     (out / f"mushaf-v{version}.json").write_text(json.dumps(info, indent=2) + "\n", "utf-8")
     print(f"{path.name}: {len(blob) / 1e6:.1f} MB, {files} files, {unpacked / 1e6:.1f} MB unpacked")
+    if previous is not None:
+        print(f"fonts kept byte for byte from {previous.name}: {reused} of {PAGES + 1}")
+    return sources
 
 
 def main():
@@ -217,6 +283,9 @@ def main():
     ap.add_argument("--version", required=True, type=int, help="data version (the app's MUSHAF_DATA_VERSION)")
     ap.add_argument("--index-only", action="store_true", help="only write quran-index.json")
     ap.add_argument("--strip-hinting", action="store_true", help="drop the fonts' hint programs")
+    ap.add_argument("--previous-zip", type=Path, default=None, help="the last published zip: unchanged fonts keep its bytes")
+    ap.add_argument("--previous-sources", type=Path, default=None,
+                    help='JSON {"fonts": {path: source hash}} of that release (files_manifest.py sources)')
     args = ap.parse_args()
 
     pages = load_pages(args.src)
@@ -228,7 +297,13 @@ def main():
     (args.out / "quran-index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), "utf-8")
     print("quran-index.json written")
     if not args.index_only:
-        build_zip(args.src, pages, args.version, args.out, args.strip_hinting)
+        previous_sources = json.loads(args.previous_sources.read_text("utf-8"))["fonts"] if args.previous_sources else {}
+        sources = build_zip(args.src, pages, args.version, args.out, args.strip_hinting, args.previous_zip,
+                            previous_sources)
+        zip_path = args.out / f"mushaf-v{args.version}.zip"
+        manifest = build_files_manifest(zip_path, args.version, args.out / "quran-index.json", sources)
+        (args.out / f"mushaf-v{args.version}.files.json").write_bytes(manifest)
+        print(f"mushaf-v{args.version}.files.json written")
 
 
 if __name__ == "__main__":

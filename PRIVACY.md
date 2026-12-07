@@ -19,8 +19,9 @@ about you.
 - **The Mushaf download:** on first use, Rattil downloads the Mushaf pages (fonts and page
   layouts) once from a public GitHub release (`github.com/hbalbaa3-code/rattil-data`), whether
   it was installed from Google Play or from GitHub. Like any download, GitHub receives your
-  device's network address for that request; Rattil sends nothing else with it. This is the
-  only use of the internet permission.
+  device's network address for that request; Rattil sends nothing else with it. When the pages
+  are corrected in a later version, Rattil fetches only the files that changed, from the same
+  release, in the same way. This is the only use of the internet permission.
 - **Location:** Rattil does not use your location. Prayer times come from a city you choose
   (or one guessed from your phone's time zone).
 - **Notifications:** only if you turn on sitting reminders, when Android asks you for
