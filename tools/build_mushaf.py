@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds the Mushaf data Rattil downloads, from the zonetecde/mushaf-layout dataset
-(QPC V2 fonts, Quran.com v2 layout of the Madinah Mushaf, 1441H).
+(QPC V2 fonts, Quran.com v2 layout of the Madinah Mushaf, the Complex's print of about 1423H).
 
   python tools/build_mushaf.py --src dataset --out dist --version 1
 
