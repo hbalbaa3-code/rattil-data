@@ -91,6 +91,11 @@ def validate(pages):
 
 def build_index(src: Path, pages, verse_page):
     meta = json.loads((src / "src" / "data" / "surahs.json").read_text("utf-8"))
+    # Arabic names as the Complex's headings draw them, vowels included (tools/surah-names.json):
+    # the dataset spells four otherwise (ابراهيم, الانسان, الإنفطار, الإنشقاق).
+    complex_names = json.loads((Path(__file__).parent / "surah-names.json").read_text("utf-8"))["names"]
+    if sorted(map(int, complex_names)) != list(range(1, 115)):
+        fail("surah-names.json does not name surahs 1..114")
     starts = {}
     for n, lines in enumerate(pages, start=1):
         for line in lines:
@@ -108,7 +113,7 @@ def build_index(src: Path, pages, verse_page):
             fail(f"surah {number} header is on page {starts[number]}, first verse on {first_page}")
         surahs.append({
             "n": number,
-            "ar": s["arabic"],
+            "ar": complex_names[str(number)],
             "en": s["name"],
             "ayat": s["totalAyah"],
             "page": first_page,
