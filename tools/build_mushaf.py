@@ -18,7 +18,7 @@ changed in every font, and the app would fetch the whole Mushaf again for each o
 The page fonts are converted from WOFF2 to TTF without changing them. Every run validates the
 dataset first (604 pages, 6,236 verses, 15 lines a page except 1-2, the 30 juz' on their printed
 pages, every glyph present in its page font). Any mismatch stops the build: a wrong Mushaf must
-never ship.
+never ship. Six places where the dataset's layout is not the print's are corrected first (corrections.py).
 """
 import argparse
 import hashlib
@@ -27,6 +27,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+import corrections
 from files_manifest import build as build_files_manifest
 
 PAGES = 604
@@ -108,7 +109,7 @@ def build_index(src: Path, pages, verse_page):
             fail(f"surah {number} header is on page {starts[number]}, first verse on {first_page}")
         surahs.append({
             "n": number,
-            "ar": s["arabic"],
+            "ar": corrections.surah_name(number, s["arabic"]),
             "en": s["name"],
             "ayat": s["totalAyah"],
             "page": first_page,
@@ -217,6 +218,7 @@ FIXED_TIME = (1980, 1, 1, 0, 0, 0)  # reproducible zips: same data, same bytes
 def add(zf: zipfile.ZipFile, name: str, data: bytes):
     info = zipfile.ZipInfo(name, FIXED_TIME)
     info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3  # as on Linux, whatever machine builds it: the same bytes everywhere
     info.external_attr = 0o644 << 16
     zf.writestr(info, data, compresslevel=9)
 
@@ -288,7 +290,8 @@ def main():
                     help='JSON {"fonts": {path: source hash}} of that release (files_manifest.py sources)')
     args = ap.parse_args()
 
-    pages = load_pages(args.src)
+    # What the dataset has otherwise than the print, put right before anything is checked or built.
+    pages = corrections.apply(load_pages(args.src))
     verse_page = validate(pages)
     print(f"dataset ok: {PAGES} pages, {len(verse_page)} verses, 30 juz' boundaries")
 

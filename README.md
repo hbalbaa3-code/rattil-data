@@ -17,6 +17,11 @@ launch: the Madinah Mushaf (Hafs 'an 'Asim) as 604 page fonts plus the line layo
 - **Page layout:** [Quran.com](https://quran.com)'s v2 layout, via the
   [zonetecde/mushaf-layout](https://github.com/zonetecde/mushaf-layout) dataset, pinned to one
   commit in `tools/fetch-dataset.sh`.
+- **Corrections** (from v2): every page was compared stroke by stroke with the Complex's own print
+  files of this Mushaf. The dataset's words and letters are all right; five words sat on the wrong
+  one of two neighbouring lines (pages 27, 177, 254, 400 and 443), the number of 84:21 stood in the
+  middle of its ayah (page 589), and four surah names were misspelled (14, 76, 82, 84).
+  `tools/corrections.py` puts them right, and stops the build if the dataset is not as it expects.
 
 ## Checks
 

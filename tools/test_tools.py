@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_mushaf  # noqa: E402
+import corrections  # noqa: E402
 import files_manifest as fm  # noqa: E402
 
 
@@ -164,6 +165,50 @@ class CarryForward(unittest.TestCase):
     def test_identical_bytes_are_reused(self):
         f = make_font(modified=5)
         self.assertEqual(build_mushaf.carry_forward(f, f), (f, True))
+
+
+def word(glyphs, location):
+    return {"qpcV2": glyphs, "location": location}
+
+
+def text(line, *words):
+    keys = [w["location"].rsplit(":", 1)[0] for w in words]
+    return {"line": line, "type": "text", "words": list(words), "verseRange": f"{keys[0]}-{keys[-1]}"}
+
+
+class Corrections(unittest.TestCase):
+    def glyphs(self, pages, line):
+        return [w["qpcV2"] for w in pages[0][line - 1]["words"]]
+
+    def test_a_word_goes_down_to_open_the_next_line(self):
+        pages = [[text(1, word("a", "2:1:1"), word("b", "2:1:2")), text(2, word("c", "2:1:3"))]]
+        corrections.move_word(pages, 1, 1, 2, "b", "b opens line 2")
+        self.assertEqual((self.glyphs(pages, 1), self.glyphs(pages, 2)), (["a"], ["b", "c"]))
+
+    def test_a_word_goes_up_alone_when_its_entry_holds_two(self):
+        pages = [[text(1, word("a", "2:1:1")), text(2, word("bc", "2:1:2"), word("d", "2:1:3"))]]
+        corrections.move_word(pages, 1, 2, 1, "b", "b closes line 1")
+        self.assertEqual((self.glyphs(pages, 1), self.glyphs(pages, 2)), (["a", "b"], ["c", "d"]))
+
+    def test_another_word_there_stops_the_build(self):
+        pages = [[text(1, word("a", "2:1:1"), word("x", "2:1:2")), text(2, word("c", "2:1:3"))]]
+        with self.assertRaises(corrections.CorrectionError):
+            corrections.move_word(pages, 1, 1, 2, "b", "b opens line 2")
+
+    def test_the_ayah_number_follows_its_last_word(self):
+        pages = [[text(1, word("a", "84:21:1"), word("n", "84:21:7")),
+                  text(2, word("b", "84:21:6"), word("c", "84:22:1"))]]
+        corrections.move_ayah_number(pages, 1, 1, 2, "n", "84:21:7", "84:22:1")
+        self.assertEqual((self.glyphs(pages, 1), self.glyphs(pages, 2)), (["a"], ["b", "n", "c"]))
+        # Done once only: a dataset that already has it right is not touched, the build stops.
+        with self.assertRaises(corrections.CorrectionError):
+            corrections.move_ayah_number(pages, 1, 1, 2, "n", "84:21:7", "84:22:1")
+
+    def test_names_are_corrected_only_from_the_spelling_known(self):
+        self.assertEqual(corrections.surah_name(14, "ابراهيم"), "إبراهيم")
+        self.assertEqual(corrections.surah_name(2, "البقرة"), "البقرة")
+        with self.assertRaises(corrections.CorrectionError):
+            corrections.surah_name(84, "الانشقاق")
 
 
 if __name__ == "__main__":
